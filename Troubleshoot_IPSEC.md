@@ -55,6 +55,102 @@ last -a |more (this command is use to identify users that are logged in)
 	man ipsec.conf
 ``
 # 
+# Libreswan IPsec configuration and NFLOG documentation
+Libreswan configures IPsec tunnels primarily through /etc/ipsec.conf and /etc/ipsec.secrets, 
+while NFLOG (nflog / nflog-all) provides pseudo-interfaces to capture pre-encryption and post-decryption plaintext IPsec traffic using standard tools like tcpdump or wireshark.
 
+1. Core Libreswan IPsec Configuration
+
+Libreswan uses the pluto IKE daemon and the Linux kernel's XFRM/NETKEY stack.
+
+# Key Configuration Files
+
+• /etc/ipsec.conf: Defines global daemon settings (config setup) and tunnel parameters (conn <name>). It typically includes modular files via include /etc/ipsec.d/*.conf.
+• /etc/ipsec.secrets: Stores authentication credentials (Pre-Shared Keys, RSA keys, or NSS certificate nicknames).
+• NSS Database (/var/lib/ipsec/nss or /etc/ipsec.d): Holds X.509 certificates and private keys when using certificate-based authentication.
+
+Essential ipsec.conf Parameters
+
+• config setup: Global daemon controls.
+	• protostack=netkey: Uses the native Linux XFRM IPsec stack.
+	• logfile=/var/log/pluto.log: Directs daemon logs to a specific file.
+	• plutodebug=none (or all): Controls IKE debugging verbosity.
+• conn <tunnel-name>: Connection-specific settings.
+	• auto=: Startup behavior (start/up to initiate immediately, add to load without initiating, ondemand/route to trigger on matching traffic).
+	• left= / right=: Public IP addresses of the local and remote endpoints (%defaultroute or %any can be used for dynamic IPs).
+	• leftsubnet= / rightsubnet=: Private CIDR networks routed through the tunnel.
+	• authby=: Authentication method (secret for PSK, rsasig for RSA keys/certs, ecdsa).
+	• ike= & esp= (or phase2alg=): Cryptographic proposals for Phase 1 (IKE) and Phase 2 (ESP).
+	• ikev2=insist: Enforces IKEv2 (default in modern Libreswan).
+	• dpddelay= / dpdtimeout= / dpdaction=: Dead Peer Detection intervals and recovery actions (e.g., restart).
+
+Example Site-to-Site Configuration (/etc/ipsec.d/site-to-site.conf)
+```sh
+ini
+conn branch-tunnel
+    authby=secret
+    auto=start
+    ikev2=insist
+    left=203.0.113.10
+    leftsubnet=10.10.0.0/16
+    right=198.51.100.20
+    rightsubnet=10.20.0.0/16
+    ike=aes256-sha2_256;dh14
+    esp=aes256-sha2_256
+    dpddelay=30
+    dpdtimeout=120
+    dpdaction=restart
+```
+Use code with caution.
+Corresponding /etc/ipsec.d/branch-tunnel.secrets:
+text
+```sh
+203.0.113.10 198.51.100.20 : PSK "YourStrongPreSharedKeyHere"
+```
+Use code with caution.
+
+# 2. NFLOG Packet Capture in Libreswan
+
+Because Linux XFRM encrypts and decrypts packets inside the kernel without creating a traditional virtual network interface (unless ipsec-interface is configured), standard tcpdump on eth0 only shows encrypted ESP packets. Libreswan's NFLOG integration solves this by attaching Netfilter (iptables) NFLOG rules to XFRM policy matches.
+
+Configuration Options in ipsec.conf
+
+
+Parameter	Section	Description
+nflog-all=<group_num>	
+config setup	
+Captures all pre-crypt and post-decrypt IPsec traffic globally to NFLOG group <group_num> (e.g., nflog-all=50). Sets rules with prefix all-ipsec. Default is 0 (disabled).
+nflog=<group_num>	conn <name>	Captures plaintext traffic strictly for that specific connection to NFLOG group <group_num>.
+
+
+Managing NFLOG Rules & Capturing Traffic
+
+1. Enable in ipsec.conf:ini
+config setup
+    nflog-all=50
+Use code with caution.
+(Or add nflog=10 inside a specific conn block.)
+2. Apply or verify the firewall rules:
+Libreswan automatically manages these rules on startup/shutdown, or you can invoke them manually:bash
+ipsec checknflog   # Initializes/verifies NFLOG iptables rules
+ipsec stopnflog    # Removes NFLOG iptables rules
+Use code with caution.
+3. Sniff plaintext traffic:
+Point tcpdump or wireshark to the nflog:<group_num> pseudo-interface:bash
+tcpdump -n -i nflog:50
+Use code with caution.
+
+3. Essential Management & Verification Commands
+
+• Validate syntax: ipsec checkconfig
+• Service control: systemctl restart ipsec
+• Tunnel status & traffic counters: ipsec trafficstatus or ipsec status
+• Kernel XFRM state & policies: ip xfrm state and ip xfrm policy
+• Official Documentation: Refer to the Libreswan ipsec.conf(5) Manual, the Libreswan ipsec(8) Command Manual, and the Libreswan GitHub Wiki.
+If you're setting up or troubleshooting a specific deployment, let me know:
+• Your Linux distribution (e.g., RHEL/Rocky, Debian/Ubuntu) and firewall backend (nftables vs. iptables)
+• Whether you need a specific topology (site-to-site, roadwarrior/remote access, or VTI/XFRM route-based interface)
+• Any errors or packet capture goals you're working through
+I can provide tailored config templates or debugging commands.
 
 
